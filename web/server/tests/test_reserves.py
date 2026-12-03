@@ -243,6 +243,66 @@ def test_turning_reserves_off_takes_every_target_off_from_this_month(server, fro
     assert row(month(c, b, "2027-02"), "Housing › Maintenance")["target"] is None
 
 
+def test_reserves_turned_off_by_a_writer_ask_in_their_figures_and_change_this_months_line(
+    server, frozen
+):
+    """S7.1.4, S7.10.3, S7.1.1: John writes Jane's budget, which counts Bob's card, shared with
+    her and not with him. Turning reserves off asks him `balance-dropped`, naming the balance
+    in his own figures: Car maintenance's 200.00 put in, never the 30.00 spent on Bob's card he
+    can't see. Then Car maintenance's target comes off from December in a line of its own, its
+    October line kept (S7.1.2), and Roof's, which starts this month, comes off that very line,
+    no second one beside it; and Activity says the plan changed, by John."""
+    from conftest import make_user, sign_in
+    from edits import share
+
+    from moolakata import budgets
+    from moolakata.store.entities.budgets import Budget
+
+    c, acct, cat, b = setup_budget(server)
+    jane_id = c.get("/ui/api/session").json()["user"]["id"]
+    make_user(server, "bob")
+    bob = sign_in(server, "bob")
+    card = new_account(bob, name="Bob Visa", type="credit-card", mask="7777")
+    share(bob, "account", card["id"], users={jane_id: "read"})
+    assert budget_accounts(c, b, [acct["id"], card["id"]]).status_code == 200
+    reserves_on(c, b)
+    repair, roof = cat["Transportation › Car maintenance"], cat["Housing › Maintenance"]
+    line = {"categoryId": repair, "amount": "100", "target": "500"}
+    assert put_plan(c, b, "2026-10-01", [line]).status_code == 200
+    now = [line, {"categoryId": roof, "amount": "150", "target": "5000"}]
+    assert put_plan(c, b, "2026-12-01", now).status_code == 200
+    add(bob, card["id"], "-30.00", "2026-11-10", payee="Jiffy Lube", categoryId=repair)
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    john_id = john.get("/ui/api/session").json()["user"]["id"]
+    share(c, "budget", b["id"], users={john_id: "write"})
+    path = f"/ui/api/budgets/{b['id']}"
+    r = edit(john, "Bdgt", path, reserves=False)
+    assert r.status_code == 409, r.text
+    assert [(a["code"], a["message"]) for a in r.json()["asks"]] == [
+        (
+            "balance-dropped",
+            "Every target comes off from December 2026: Transportation › Car maintenance holds"
+            " 200.00; the balances stop being kept.",
+        )
+    ]
+    assert edit(john, "Bdgt", path, True, reserves=False).status_code == 200
+    with server.db.read(user=jane_id) as s:
+        every = budgets.lines(s, s.get(Budget, b["id"]))
+        got = sorted((ln.categoryId == roof, ln.fromMonth, ln.target) for ln in every)
+    assert got == [
+        (False, dt.date(2026, 10, 1), Decimal("500.00")),
+        (False, dt.date(2026, 12, 1), None),
+        (True, dt.date(2026, 12, 1), None),
+    ]
+    planned = [
+        x["actorId"]
+        for x in c.get("/ui/api/activity").json()["items"]
+        if x["kind"] == "budget.planned" and x["subjectId"] == b["id"]
+    ]
+    assert planned[0] == john_id
+
+
 def test_a_balance_is_never_carried_into_a_line_without_a_target(server, frozen):
     """Taking a reserve's target off asks, naming the balance that stops being kept; the line
     then carries only its own months, never the reserve's (S7.10.3)."""

@@ -273,6 +273,27 @@ def test_a_plan_line_is_checked_only_for_one_who_writes_the_budget(server, froze
     )
 
 
+def test_a_budgets_settings_are_changed_only_by_one_who_writes_it(server, frozen):
+    """S7.1.1: one the budget is shared with to read never changes its name or options. The
+    change's own check says so whatever reached it (the save asks first)."""
+    from moolakata.store.entities.budgets import Budget
+    from moolakata.ui.budgets import BudgetRecord, _budget_update
+
+    c, _, _, b = setup_budget(server)
+    make_user(server, "john")
+    john_id = sign_in(server, "john").get("/ui/api/session").json()["user"]["id"]
+    share(c, "budget", b["id"], users={john_id: "read"})
+    with server.db.read(user=john_id) as s:
+        ctx = SimpleNamespace(s=s, caller=SimpleNamespace(id=john_id))
+        with pytest.raises(Problem) as e:
+            _budget_update(ctx, s.get(Budget, b["id"]), BudgetRecord(name="Ours"))
+    assert (e.value.status, e.value.code, e.value.detail) == (
+        403,
+        "share-read-only",
+        "You can read this budget but not change it.",
+    )
+
+
 def test_a_category_is_planned_once_a_line_changed_from_its_own_month_and_never_deleted(
     server, frozen
 ):
@@ -350,6 +371,22 @@ def test_a_move_is_of_more_than_nothing_between_categories_with_a_short_note(ser
     )
     saved(remove(c, "BdgMv", made))
     refused(remove(c, "BdgMv", made), None, "not-found", "No such move.", 404)
+
+
+def test_a_reader_of_a_budget_is_refused_deleting_its_move(server, frozen):
+    """S7.1.1, S7.11: John reads Jane's budget and sees its moves; undoing one is hers or a
+    writer's, refused him as a reader, and the move stays."""
+    c, _, cat, b = setup_budget(server)
+    moves_on(c, b)
+    made = move(c, b, month="2026-10-01", fromCategoryId=cat["Food"],
+                toCategoryId=cat["Travel"], amount="5.00").json()  # fmt: skip
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    share(c, "budget", b["id"], users={john.get("/ui/api/session").json()["user"]["id"]: "read"})
+    r = remove(john, "BdgMv", made)
+    refused(r, None, "share-read-only", "You can read this budget but not change it.", 403)
+    moves = c.get(f"/ui/api/budgets/{b['id']}/month", params={"month": "2026-10"}).json()["moves"]
+    assert [m["id"] for m in moves] == [made["id"]]
 
 
 def test_a_move_needs_moves_on_and_one_category_to_another_to_budget_an_envelopes_alone(

@@ -254,6 +254,31 @@ def test_a_move_is_its_makers_with_no_note_unless_given_and_in_activity_to_the_o
     assert [x[2] for x in moved(c)] == [b["id"]]
 
 
+@pytest.mark.xfail(
+    strict=True, reason="mutation bug: a move hides who made it once they are inactive"
+)
+def test_a_move_names_its_maker_once_they_are_inactive(server, frozen):
+    """R3.14, S7.11: John, writing Jane's budget, moves money, then is made inactive: the month
+    still lists the move as his, as a record keeps the people it refers to (See GH #741)."""
+    from moolakata.store.entities.users import User
+
+    c, _, cat, b = setup_budget(server)
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    john_id = john.get("/ui/api/session").json()["user"]["id"]
+    share(c, "budget", b["id"], users={john_id: "write"})
+    moves_on(c, b)
+    r = move(
+        john, b, month="2026-10-01", fromCategoryId=cat["Entertainment"],
+        toCategoryId=cat["Food"], amount="40.00",
+    )  # fmt: skip
+    assert r.status_code == 200, r.text
+    with server.db.tx(unscoped="test") as s:
+        s.get(User, john_id).active = False
+    (listed,) = month(c, b, "2026-10")["moves"]
+    assert (listed["id"], listed["byName"]) == (r.json()["id"], "John")
+
+
 def test_landed_money_given_is_its_givers_and_in_activity_to_the_owner_too(server, frozen):
     """S7.10.5, S10.8: John, writing Jane's budget and reading the savings its reserve is held
     in, gives what landed there: the month lists the move as his, and it is an entry naming

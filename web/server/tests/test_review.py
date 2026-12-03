@@ -147,7 +147,7 @@ def test_a_review_is_of_its_own_budget_and_month(server, frozen):
 )
 def test_a_review_names_its_reviewer_once_they_are_inactive(server, frozen):
     """R3.14, S7.14: John marks Jane's September reviewed, then is made inactive: the review
-    still names him, as a record keeps the people it refers to."""
+    still names him, as a record keeps the people it refers to (See GH #741)."""
     from moolakata.store.entities.users import User
 
     c, _, _, b = setup_budget(server)

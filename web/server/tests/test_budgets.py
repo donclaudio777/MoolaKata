@@ -46,7 +46,7 @@ from moolakata.budgets import (
 )
 from moolakata.store.entities.accounts import Account, Category, Split, Transaction
 from moolakata.store.entities.budgets import Budget, BudgetAccount, BudgetLeaveOut, BudgetLine
-from moolakata.ui.budgets import _card_month, _change_budget
+from moolakata.ui.budgets import _card_month, _change_budget, _recurring
 
 T0 = dt.datetime(2026, 10, 20, 15, 0, tzinfo=dt.UTC)
 
@@ -328,6 +328,58 @@ def test_a_new_budget_is_in_activity_as_made_by_its_maker(server, frozen):
     ]
 
 
+def test_only_its_owner_deletes_a_budget_which_she_then_no_longer_follows_and_activity_says_so(
+    server, frozen
+):
+    """S7.1.1, S7.12, S10.8: Bob writes Jane's budget, and is refused deleting it: its owner
+    deletes it. Jane deletes it: she no longer follows it, while John still follows his own;
+    the row says who deleted it (docs/schema.md §4), and Activity has an entry naming her and
+    the budget."""
+    c, _, _, b = setup_budget(server)  # Jane's first budget, the one she follows
+    path = f"/ui/api/budgets/{b['id']}"
+    me = c.get("/ui/api/profile").json()
+    make_user(server, "bob")
+    bob = sign_in(server, "bob")
+    share(c, "budget", b["id"], users={bob.get("/ui/api/session").json()["user"]["id"]: "write"})
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    mine = make(john, "Bdgt", name="Mine", accountIds=[new_account(john)["id"]]).json()
+    r = drop(bob, "Bdgt", path)
+    assert r.status_code == 403, r.text
+    e = r.json()["errors"][0]
+    assert (e["code"], e["message"]) == ("owner-only", "Only the budget's owner can do this.")
+    r = drop(c, "Bdgt", path)
+    assert r.status_code == 200, r.text
+    following = [x.get("/ui/api/profile").json()["activeBudgetId"] for x in (c, john)]
+    assert following == [None, mine["id"]]
+    with server.db.read(unscoped="test") as s:
+        assert s.get(Budget, b["id"]).deletedById == me["id"]
+    entries = c.get("/ui/api/activity").json()["items"]
+    assert [
+        (x["actorId"], x["subjectKind"], x["subjectId"], x["text"])
+        for x in entries
+        if x["kind"] == "budget.deleted"
+    ] == [(me["id"], "budget", b["id"], f"{me['displayName']} deleted the budget Household")]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: an owner can't delete a budget someone it is shared with follows",
+)
+def test_an_owner_deletes_a_budget_another_follows_who_then_follows_none(server, frozen):
+    """S7.1.1, S7.12: Bob reads Jane's budget and follows it. Its owner deletes it all the
+    same, and Bob then follows none: the delete clears his choice, which is his own record,
+    whoever deletes the budget."""
+    c, _, _, b = setup_budget(server)
+    make_user(server, "bob")
+    bob = sign_in(server, "bob")
+    share(c, "budget", b["id"], users={bob.get("/ui/api/session").json()["user"]["id"]: "read"})
+    saved(change(bob, "User", bob.get("/ui/api/profile").json(), activeBudgetId=b["id"]))
+    r = drop(c, "Bdgt", f"/ui/api/budgets/{b['id']}")
+    assert r.status_code == 200, r.text
+    assert bob.get("/ui/api/profile").json()["activeBudgetId"] is None
+
+
 def test_a_changed_budget_is_in_activity_naming_its_fields_to_its_owner_too(server, frozen):
     """S10.8: changing a budget is an entry naming who changed it, the fields changed and the
     budget, seen by its owner when a receiver with write made it, even once the owner has
@@ -514,6 +566,64 @@ def test_a_shared_budget_names_only_the_accounts_shared_with_its_viewer(server, 
     share(c, "account", acct["id"], users={john_id: "read"})
     (theirs,) = john.get(f"/ui/api/budgets/{b['id']}/recurring").json()["items"]
     assert theirs["accountName"] == acct["name"]
+
+
+def test_a_receiver_never_sees_the_recurring_payments_of_an_account_others_shared(server, frozen):
+    """S7.1.1, R3.4: Bob shares his card with Jane, and her budget counts it; John reads the
+    budget, not the card. Jane sees the card's subscription by name; John never sees it at all,
+    not even as *an account not shared*: a budget never passes on an account someone else
+    shared."""
+    c, acct, _, b = setup_budget(server)
+    make_user(server, "bob")
+    bob = sign_in(server, "bob")
+    card = new_account(bob, name="Bob Visa", type="credit-card", mask="7777")
+    jane_id = c.get("/ui/api/session").json()["user"]["id"]
+    share(bob, "account", card["id"], users={jane_id: "read"})
+    assert budget_accounts(c, b, [acct["id"], card["id"]]).status_code == 200
+    for m in (7, 8, 9, 10):
+        add(bob, card["id"], "-11.99", f"2026-{m:02d}-03", payee="Spotify")
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    share(c, "budget", b["id"], users={john.get("/ui/api/session").json()["user"]["id"]: "read"})
+    path = f"/ui/api/budgets/{b['id']}/recurring"
+    assert [
+        (r["payee"], r["accountId"], r["accountName"]) for r in c.get(path).json()["items"]
+    ] == [("Spotify", card["id"], "Bob Visa")]
+    assert john.get(path).json()["items"] == []
+
+
+def test_recurring_payments_are_found_in_the_last_460_days_live_transactions(unscoped, frozen):
+    """S7.5: a budget's recurring payments are looked for in its accounts' transactions of the
+    last 460 days (15 months), the first of them included, never a deleted one. Water's first
+    bill is exactly 460 days old and counts; Insurance's, 461 days old, doesn't; Gym's three
+    payments are a series only with the deleted one, so it is none."""
+    s, owner = unscoped
+    today = clock.today()
+    chk = Account(id=ids.new_id("Acct"), ownerId=owner, name="Checking", type="checking")
+    s.add(chk)
+    b = _budget(s, owner)
+    s.add(BudgetAccount(budgetId=b.id, accountId=chk.id))
+
+    def paid(payee, days_ago, gone=False):
+        t = Transaction(id=ids.new_id("Txn"), accountId=chk.id, kind="withdrawal",
+                        date=today - dt.timedelta(days=days_ago), amount=Decimal("-60.00"),
+                        payee=payee)  # fmt: skip
+        if gone:
+            t.mark_deleted(None)
+        s.add(t)
+
+    for k in range(6):  # quarterly, 91 days apart
+        paid("Water", 460 - 91 * k)
+        paid("Insurance", 461 - 91 * k)
+    paid("Gym", 70)
+    paid("Gym", 40, gone=True)
+    paid("Gym", 10)
+    s.flush()
+    found = _recurring(s, SimpleNamespace(id=owner), b)
+    assert sorted((x.payee, x.every, x.count, x.accountId, x.accountName) for x in found) == [
+        ("Insurance", "quarter", 5, chk.id, "Checking"),
+        ("Water", "quarter", 6, chk.id, "Checking"),
+    ]
 
 
 def test_a_matched_loan_payment_counts_at_the_bank_split_by_the_schedule(server, frozen):
