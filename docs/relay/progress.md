@@ -630,3 +630,24 @@ Doubts:
 - `_targets_off_27` (the reader's figures) is pinned through a writer turning reserves off. S7.1.1 lets a `write` share change the plan; nothing says whether turning reserves off is the owner's alone. The code lets a writer do it, and the test pins that.
 - `_targets_off_84` is pinned by Activity's `budget.planned` entry, there when reserves in force come off and no later line does.
 - The tests stub nothing. The API ones run in about a second each. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 28 killed and the eight above survived, matching the proof. The scratch copy is deleted.
+
+## Batch 28
+
+Files: `web/server/tests/test_moves.py` (one test: John, writing Jane's budget, deletes her move: the month lists it no more, the row's `deletedById` is his (docs/schema.md §4), and Activity has one `budget.move-deleted` entry by him about the budget, worded "John deleted a move in the budget Household", seen by Jane too, even once she has deleted the budget (S7.11, S10.8)), `web/server/tests/test_envelope.py` (one test: a move into a card's payment line is answered by its save as the month lists it, "Visa's payment" (S7.11, S7.13.2)), `web/server/tests/test_budgets.py` (one test: the budget's accounts listed whole, months and roles, in the order they began, whatever order they were added in (S7.1.7); and `test_an_owner_deletes_a_budget_another_follows_who_then_follows_none` now cites #742: "See GH #742"), `web/server/tests/test_budget_refusals.py` (two tests: an account counted one month alone (its last month its first) is taken; another record of the same account is refused `months-overlap` at `fromMonth`, "The budget counts this account then already.", even when only the month one ends and the other begins is shared, with another account's record listed first; one between two others, touching neither, is taken (S7.1.7); `_ba_checked` called directly in a reader's session is refused `share-read-only` (S7.1.1)).
+
+Counts: killed 33, standing 1, queued 2, bug 0, still left 0 (36).
+
+- `moolakata.ui.budgets.x__ba_rows__mutmut_7`: standing: filter. `BudgetAccount.deleted == false()`; both callers (`budget_accounts`, a read session for the user, and `_ba_checked`, the save's session for the user) are scoped, and the BudgetAccount access view hides a deleted row, as batch 1's `_members_9`.
+- `moolakata.ui.budgets.x__ba_checked__mutmut_89`: equivalent: `mine`'s `accountId` is never read: `_overlap` reads only the months, and the loop has already kept only the same account's records.
+- `moolakata.ui.budgets.x__ba_checked__mutmut_104`: equivalent: the same for `theirs`'s `accountId`.
+
+Also queued, for survivors counted killed (coordinator's note 3):
+
+- `moolakata.ui.budgets.x__ba_checked__mutmut_5`, `_9`: remove: `_ba_checked`'s `access.budget(..., "write")` repeats the save's parent check (a new record of a budget asks for its owner first: a writer is refused `owner-only` at `budgetId`) and `_ba_editable`'s write check (a change); and `held.configurable` alone refuses a reader anyway, only with `owner-only` in place of `share-read-only`. Killed by `test_a_budgets_accounts_are_checked_only_for_one_who_writes_it` (a direct call); with the check gone, that test goes too.
+
+Proof: `donclaudio777/MoolaKata:47050239666` (head 99638dff), killed 33, survived 3 (the three above).
+
+Doubts:
+- `_ba_rows_3` (order) is killed by pinning the listing's order by first month, which leans on SQLite listing a `fromMonth` of NULL (counted since the budget began) first; the order among records with a month is the rule the test states. The overlap test also relies on that NULL-first order to put Checking's record before the savings' (for `_102`, `continue` to `break`).
+- `_move_delete_12`, `_18` (the entry's owner left out) are killed only by Jane reading the entry after she has deleted the budget: while the budget stands she reads it through the budget either way.
+- The tests stub nothing. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 33 killed and the three above survived, matching the proof. The scratch copy is deleted.
