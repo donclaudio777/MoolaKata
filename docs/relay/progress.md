@@ -102,3 +102,28 @@ Doubts:
 
 - Pinning `break_glass`'s 30-second wait states a value no requirement names; it is there because `None` (wait forever) is a real difference. Drop it to a `mark:` if the owner would rather not pin it.
 - The breakglass job running 30 minutes for 9 changes is long for a module whose tests take under a second. A change may be making a test somewhere hang (e.g. `use` 5 or `_normal` 4 with a test that waits for a code); its outcome will say.
+
+## Batch 30
+
+Files: `web/server/tests/test_keys_edges.py` (two tests added; its host stub `_host` now answers in turn, takes `get` too, and keeps each client's config and timeout and each `time.sleep`, the break-glass test's assertion following it).
+
+- `test_keys_unlock_asks_for_the_phrase_by_name_and_refuses_words_that_are_not_one`: the prompt, and "two words" refused with the phrase's own reason, before the server is asked.
+- `test_keys_unlock_shows_each_stage_and_each_hundredth_once_asking_every_two_seconds` (S15.7.2): database, secrets (a new stage with the same empty count, said), receipts with no count, then 0 of 400 (said once the count is known), 50 (same hundredth, not said), 100 (said); the whole exchange pinned: the hand-over's client waits 300 seconds, then each round sleeps 2, opens a client of the same config waiting 30, and GETs `/host/unlock`. The host socket (`host.client`) and `time.sleep` are the boundaries stubbed, as in `test_keys.py`.
+
+Counts (26): killed 21, standing 0, queued 5, bug 0, still left 0.
+
+Killed by the proof: `unlock` 2-4, 6, 9, 11, 12, 44-48, 53-56, 74-77, 80.
+
+Queued:
+
+- `moolakata.keys.cli.x_unlock__mutmut_36`: equivalent: `seen`'s first value: `now` is always a tuple, so neither `None` nor `""` equals it and the first progress is said either way.
+- `moolakata.keys.cli.x_unlock__mutmut_79`: remove: the polling client's `timeout=30` restates `host.client`'s default (as batch 29's `break_glass` 4).
+- `moolakata.keys.cli.x_unlock__mutmut_98`, `_100`, `_103`: remove: `state.get('fingerprint', '')`'s default is never read: the host's `/host/unlock` answers `LockState.model_dump(mode="json")`, which always carries `fingerprint`; `state["fingerprint"]` says the same.
+
+Proof: donclaudio777/MoolaKata:47117099169, success: killed 21, survived 5 (the five queued) (started 7:34 AM, read 8:02 AM). Every change was tried first against a scratch copy of the module (note 1; the unchanged copy passed): the same 21 killed there; the scratch copy is deleted.
+
+Doubts:
+
+- As batch 29's 30 seconds: the 300-second hand-over wait, the 30-second poll wait and the 2-second poll interval are pinned as the code has them; no requirement names them. Each mutant (`None`, the default, one more) is a real difference, so pinned rather than marked; drop to `mark:` if the owner would rather not.
+- Change 48 (`or True`: a count read with no total) shows only when a stage is first seen without a total and then with one at under 100 done (the test's receipts 0/0 then 0/400). The server's stages keep one total each (`reencrypt.rewrap_files`, the copies' loop), so this is the command's own rule, not a sequence the server makes today.
+- If the keyring can't be read after an unlock, `fingerprint` is `None` and the command says "unlocked: None"; unreachable after a successful unlock as far as I can see, so not queued as a bug.
