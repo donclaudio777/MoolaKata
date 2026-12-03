@@ -593,3 +593,40 @@ Doubts:
 - `_changes_110` to `_120` (Saved and To Budget) were already killed by batch 25's `test_a_changed_review_names_what_was_saved_and_to_budget`; no new test for them.
 - The unplanned and moved test compares the change lines sorted: `_changes` lists rows and categories outside the plan by category id, which no one sees.
 - The tests stub nothing; the API ones run in about a second each. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 26 killed, the nine above survived, matching the proof. The scratch copy is deleted.
+
+## Batch 27
+
+Files: `web/server/tests/test_budgets.py` (three tests and a bug test: a receiver never sees the recurring payments of a card someone else shared with the owner, not even as *an account not shared*, while the owner sees it by name (S7.1.1, R3.4); `_recurring` called directly in an unscoped session on rows made there: transactions exactly 460 days old count, 461 days old don't, a deleted one never (S7.5); a writer is refused deleting a budget (`owner-only`), its owner deletes it and follows it no more while another user keeps following their own, the row's `deletedById` is hers (docs/schema.md §4), and Activity has one `budget.deleted` entry by her about the budget, worded "Jane deleted the budget Household" (S7.1.1, S7.12, S10.8)), `web/server/tests/test_budget_refusals.py` (two tests: `_budget_update` called directly in a reader's session is refused `share-read-only` (S7.1.1); a reader deleting a move is refused `share-read-only` and the move stays (S7.1.1, S7.11)), `web/server/tests/test_reserves.py` (one test through the API: John writes Jane's budget, which counts Bob's card, shared with her and not with him; turning reserves off asks him `balance-dropped` with Car maintenance's balance in his figures (200.00, never Bob's card's 30.00 spending); the October line keeps its target, a December line takes it off, and Roof's line from December comes off in place, with no second line; Activity's latest `budget.planned` is John's (S7.1.4, S7.10.3, S7.1.2, S7.1.1)), `web/server/tests/test_moves.py` and `web/server/tests/test_review.py` (Batch 26 follow-up, below).
+
+Counts: killed 28, standing 0, queued 8, bug 0, still left 0 (36).
+
+- `moolakata.ui.budgets.x__recurring__mutmut_27`: remove: the owner's branch (`select(Account)` by id) gives the same names as `access.accounts(s, c.id, ...)` would: `members` keeps only accounts the owner reads, so for the owner every account in `accts` is one they read; the branch could go.
+- `moolakata.ui.budgets.x__recurring__mutmut_39`: equivalent: `access.accounts` without `Account.id.in_(accts)` also holds the reader's other accounts, but `names` is only asked about accounts in `accts`, as batch 1's `_members_33`.
+- `moolakata.ui.budgets.x__budget_update__mutmut_2`: equivalent: `_budget_current` never reads its `ctx` (it has the save Kind's `current(ctx, record)` signature), so `None` answers alike.
+- `moolakata.ui.budgets.x__budget_update__mutmut_48`: remove: `_change_budget`'s `held` is never read; the parameter (and the `access.budget` call that gives it, below) could go.
+- `moolakata.ui.budgets.x__budget_update__mutmut_57`: equivalent: with reserves already off (`or not body.reserves`), `_targets_off` finds no target in force or later (a target is refused `target-invalid` while reserves are off, and turning them off takes every one off), so it asks nothing and changes nothing.
+- `moolakata.ui.budgets.x__targets_off__mutmut_17`: equivalent: a line from this month with a target is the one in force (one line per category and month), so it is in `reserves` already; listed in `later` too, it comes off twice with the same result.
+- `moolakata.ui.budgets.x__budget_delete__mutmut_22`: equivalent: `owner=None` on the `budget.deleted` entry: its owner is its actor (only the owner deletes a budget; a writer is refused `owner-only`), and Activity's view lets a user read an entry as its actor or its owner alike, as batch 18's `_make_budget_71`.
+- `moolakata.ui.budgets.x__budget_delete__mutmut_28`: equivalent: the same, the owner left out (its default None).
+
+Also queued, for survivors counted killed (coordinator's note 3):
+
+- `moolakata.ui.budgets.x__budget_update__mutmut_38`, `_42`: remove: `_budget_update`'s `access.budget(..., "write")` repeats the Kind's `editable`, which asks for write before any update, and the `held` it returns is never read (`_48`). Killed by `test_a_budgets_settings_are_changed_only_by_one_who_writes_it` (a direct call); with the check gone, that test goes too.
+
+Also found while writing the tests (no survivor of this batch shows it):
+
+- bug: an owner can't delete a budget that another user follows. `_budget_delete` clears each follower's `activeBudgetId` in the caller's scoped session, which may not write another user's row, so the whole save is refused 403 `write-refused` ("This change needs writable on a User the user can't."). Test: `test_an_owner_deletes_a_budget_another_follows_who_then_follows_none` (xfail strict). The `_13`/`_15` test therefore has only the owner following the budget.
+
+Batch 26 follow-up:
+
+- `test_a_review_names_its_reviewer_once_they_are_inactive` (test_review.py) now cites #741 in its docstring ("See GH #741").
+- `test_a_move_names_its_maker_once_they_are_inactive` (test_moves.py, xfail strict, "mutation bug: a move hides who made it once they are inactive"): John writes Jane's budget and makes a move, then is made inactive; Jane's month lists the move with `byName` None, where R3.14 wants "John". Same cause as #741 (`_moves_out` reads `select(User)` in the caller's session); cited "See GH #741".
+
+Proof: `donclaudio777/MoolaKata:47043978969` (head bef8c4ac), killed 28, survived 8 (the eight queued above).
+
+Doubts:
+- The follower bug may want its own issue, or to join #741 as the same cause (a scoped session reading or writing other users' rows). Today, deleting a budget that someone it is shared with follows fails for its owner.
+- `_budget_delete_22`, `_28` could be killed with a direct read of `Activity.ownerId` (as `test_accounts.logged` reads it). I queued them as equivalents, following batch 18.
+- `_targets_off_27` (the reader's figures) is pinned through a writer turning reserves off. S7.1.1 lets a `write` share change the plan; nothing says whether turning reserves off is the owner's alone. The code lets a writer do it, and the test pins that.
+- `_targets_off_84` is pinned by Activity's `budget.planned` entry, there when reserves in force come off and no later line does.
+- The tests stub nothing. The API ones run in about a second each. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 28 killed and the eight above survived, matching the proof. The scratch copy is deleted.
