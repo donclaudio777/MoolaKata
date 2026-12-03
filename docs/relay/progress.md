@@ -670,7 +670,7 @@ Counts: killed 27, standing 0, queued 5, bug 0, still left 0 (32).
 - `moolakata.ui.budgets.x__ba_changed__mutmut_7`: equivalent: `owner=None` on the `budget.updated` (accounts) entry. Its actor is always the owner, since only the owner chooses the accounts (`held.configurable` in `_ba_checked` and `_ba_delete`). Activity's view lets a user read an entry as its actor or its owner alike, as with batch 27's `_budget_delete_22`.
 - `moolakata.ui.budgets.x__ba_changed__mutmut_14`: equivalent: the same, with the owner left out (its default is None).
 - `moolakata.ui.budgets.x__ba_create__mutmut_4`: equivalent: `_ba_checked(ctx, body, None)` on a create. The new record is added only after the check, so no stored row has its id and `other.id == record_id` is never true. (Or `remove:` the parameter from the create's call.)
-- `moolakata.ui.budgets.x__ba_create__mutmut_12`: remove: `createdAt=clock.now()` restates the record's own default (`Kept.createdAt`), as in batch 16's `_add_accounts_9`.
+- `moolakata.ui.budgets.x__ba_create__mutmut_12`: remove: `createdAt=clock.now()` restates the record's own default (`Kept.createdAt`), as in batch 17's `_add_accounts_9`.
 
 Also queued, for survivors counted killed (coordinator's note 3):
 
