@@ -5,6 +5,7 @@ what each test says."""
 
 import datetime as dt
 import json
+import time
 from decimal import Decimal as D
 from zoneinfo import ZoneInfo
 
@@ -14,12 +15,14 @@ from sqlalchemy import select
 
 from moolakata import clock, ids
 from moolakata.prices import quotes
-from moolakata.prices.base import Intraday, Ref, SourceError, TickerSource, register
+from moolakata.prices.base import SOURCES, Intraday, Ref, SourceError, TickerSource, register
 from moolakata.prices.cboe import Cboe
 from moolakata.prices.coinbase import Coinbase
 from moolakata.prices.stub import Stub
 from moolakata.prices.tiingo import Tiingo
+from moolakata.store.entities.accounts import Instrument
 from moolakata.store.entities.prices import PriceSource, Quote, WatchedInstrument
+from moolakata.store.entities.users import User
 from moolakata.store.repos import ledger as repo
 from moolakata.tasks import Later, ProviderLimits, Spaced, Stopping, TaskContext
 
@@ -125,6 +128,43 @@ def test_coinbase_gives_no_quote_for_what_it_cant_read(body):
     assert Coinbase(Client(200, body), None).intraday(COIN) is None
 
 
+def test_cboe_quotes_an_etf_as_a_share_at_any_price_above_zero():
+    c = Client(200, {"data": {"current_price": 0.01, "last_trade_time": "2026-10-14T15:59:59"}})
+    q = Cboe(c, None).intraday(Ref("i", "spy", "etf"))
+    assert q is not None and q.price == D("0.01")
+    assert c.urls == ["https://cdn-api.cboe.com/api/global/delayed_quotes/quotes/SPY.json"]
+
+
+def test_coinbase_quotes_a_coin_worth_less_than_a_dollar():
+    c = Client(200, {"price": "0.15", "time": "2026-11-18T18:59:01Z"})
+    assert Coinbase(c, None).intraday(Ref("i", "doge", "crypto")).price == D("0.15")
+
+
+@pytest.fixture
+def local_zone(monkeypatch):
+    """The server's own time zone set where the test says, and put back after it."""
+
+    def set_(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield set_
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_sources_quote_is_timed_in_utc_whatever_the_servers_time_zone(local_zone):
+    """Every moment is kept in UTC (S14.3): a quote's time comes from its source so."""
+    local_zone("America/Chicago")
+    share = Client(200, {"data": {"current_price": 5, "last_trade_time": "2026-10-14T15:59:59"}})
+    coin = Client(200, {"price": "98000.12", "time": "2026-11-18T18:59:01-05:00"})
+    for q in (Cboe(share, None).intraday(SHARE), Coinbase(coin, None).intraday(COIN)):
+        assert q.at.utcoffset() == dt.timedelta(0)
+    assert Cboe(share, None).intraday(SHARE).at == dt.datetime(
+        2026, 10, 14, 19, 59, 59, tzinfo=dt.UTC
+    )
+
+
 def test_coinbase_gives_no_quote_for_a_coin_it_doesnt_list():
     assert Coinbase(Client(404, {}), None).intraday(COIN) is None
 
@@ -218,6 +258,8 @@ def test_a_quote_is_stale_past_its_interval_and_delay(cls, quoted, now, stale):
         ("equity", et(2026, 11, 18, 16, 14), et(2026, 11, 18, 17), True),
         ("equity", et(2026, 11, 18, 16, 15), et(2026, 11, 18, 17), False),  # had it
         ("equity", None, et(2026, 11, 21, 12), False),  # a Saturday
+        ("equity", None, et(2026, 11, 21, 17), False),  # nor after 4:00 PM on it
+        ("equity", None, et(2026, 11, 22, 17), False),  # nor on a Sunday
         ("crypto", None, et(2026, 11, 21, 3), True),  # any hour
         ("crypto", et(2026, 11, 21, 3), et(2026, 11, 21, 3), True),
     ],
@@ -226,6 +268,22 @@ def test_a_share_is_quoted_while_the_market_is_open_and_once_after(cls, fetched,
     # A share's last trade is always before the close: when its quote was taken decides.
     q = None if fetched is None else row(et(2026, 11, 18, 15, 59), fetched)
     assert quotes.due(cls, q, now) is due
+
+
+def test_the_markets_hours_and_days_are_eastern_whatever_the_servers_time_zone(local_zone):
+    """Tokyo's day turns at 10:00 AM Eastern in November: the market's hours and days are
+    read in Eastern time all the same (S4.4, S4.7)."""
+    local_zone("Asia/Tokyo")
+    assert quotes.market_time(et(2026, 11, 18, 10), et(2026, 11, 18, 12)) == dt.timedelta(hours=2)
+    assert quotes.opened(et(2026, 11, 18, 10, 30), 15) == et(2026, 11, 18, 10)
+    # Traded today, taken at 10:15 AM: the market is open.
+    assert not quotes.shows_closed(row(et(2026, 11, 18, 10), et(2026, 11, 18, 10, 15)))
+    shut = row(et(2026, 11, 25, 15, 59), et(*THANKSGIVING, 10, 30))
+    assert quotes.shows_closed(shut)
+    # Its day counts for none: from the next day's open, 2h 16m of market hours is stale.
+    assert quotes.is_stale("equity", shut, et(*HALF_DAY, 11, 46), EVERY)
+    assert not quotes.is_stale("equity", shut, et(*HALF_DAY, 11, 45), EVERY)
+    assert quotes.due("equity", None, et(2026, 11, 18, 17))  # the day's last, after the close
 
 
 def test_after_the_close_a_share_is_quoted_once_and_not_again_that_evening(market):
@@ -666,6 +724,48 @@ def test_no_source_that_quotes_with_no_key_means_no_quote(market):
     watch(server, jane, "AAPL")
     assert quotes.refresh(server) == {"quoted": 0, "removed": 0}
     assert kept(server) == {}
+
+
+def test_only_a_source_that_quotes_with_a_delay_and_no_key_is_asked_through_the_day():
+    """S4.4: a source of daily closes alone isn't asked for a quote, nor one that needs a
+    key, whatever it could quote."""
+
+    class Closes(TickerSource):
+        name, label, classes = "closes-test", "Closes", frozenset({"equity"})
+
+        def history(self, ref, start, end):
+            return []
+
+    class KeyedQuotes(Closes):
+        name, label, needs_key, quote_delay = "keyed-quotes-test", "Keyed quotes", True, 0
+
+    def source(name):
+        return PriceSource(id=ids.new_id("Src"), name=name, enabled=True)
+
+    register(Closes)
+    register(KeyedQuotes)
+    try:
+        rows = [source("closes-test"), source("keyed-quotes-test"), source("cboe")]
+        assert [r.name for r in quotes.quoting(rows, "equity")] == ["cboe"]
+    finally:
+        SOURCES.pop("closes-test", None)
+        SOURCES.pop("keyed-quotes-test", None)
+
+
+def test_only_a_live_users_watch_of_a_live_instrument_is_quoted(market):
+    """A deleted user's Watchlist, and an instrument since deleted, are quoted for nobody."""
+    server = market
+    jane, bart = make_user(server, "jane"), make_user(server, "bart")
+    aapl, gone = watch(server, jane, "AAPL"), watch(server, jane, "GONE")
+    watch(server, bart, "AAPL")
+    watch(server, bart, "TSLA")
+    with server.db.read(unscoped="test") as s:
+        assert set(quotes.watched(s)[aapl]) == {jane.id, bart.id}
+    with server.db.tx(unscoped="test") as s:
+        s.get(User, bart.id).mark_deleted(None)
+        s.get(Instrument, gone).mark_deleted(None)
+    with server.db.read(unscoped="test") as s:
+        assert quotes.watched(s) == {aapl: {jane.id}}
 
 
 def test_a_quote_nobody_watches_goes(market):
