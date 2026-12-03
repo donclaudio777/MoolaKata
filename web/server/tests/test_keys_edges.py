@@ -47,21 +47,29 @@ def test_a_break_glass_code_is_expired_from_its_15th_minute_on(monkeypatch):
     assert bg.use(code), "taken up to its last instant"
 
 
-def _host(monkeypatch, answer):
-    """The running server's socket, answering once; each client's timeout and path are kept."""
-    asked = []
+def _host(monkeypatch, *answers):
+    """The running server's socket, answering in turn; each client's config and timeout, each
+    path asked and each wait (`time.sleep`) are kept, in order."""
+    import time
+
+    asked, left = [], list(answers)
 
     class Client:
         def post(self, path, json=None):
             asked.append(("POST", path))
-            return answer
+            return left.pop(0)
+
+        def get(self, path):
+            asked.append(("GET", path))
+            return left.pop(0)
 
     @contextmanager
     def client(config, timeout=30):  # host.client's own default
-        asked.append(("timeout", timeout))
+        asked.append(("client", config, timeout))
         yield Client()
 
     monkeypatch.setattr(host, "client", client)
+    monkeypatch.setattr(time, "sleep", lambda s: asked.append(("sleep", s)))
     return asked
 
 
@@ -81,7 +89,7 @@ def test_keys_break_glass_shows_the_code_and_the_minute_it_ends_in_utc(keyed_con
     )
     said = []
     assert cli.break_glass(keyed_config, say=said.append) == 0
-    assert asked == [("timeout", 30), ("POST", "/host/keys/break-glass")]
+    assert asked == [("client", keyed_config, 30), ("POST", "/host/keys/break-glass")]
     assert said == [
         "BG-ABCD-EFGH\n\nType it into Settings › Key Storage › Rotate, in place of the current "
         "phrase, before 09:05 UTC. It works once, for 15 minutes; every admin is told it was "
@@ -156,3 +164,53 @@ def test_keys_reencrypt_names_the_phrase_a_copy_is_under(keyed_config, master_ke
         f"({master.fingerprint(old)}): left or deleted",
         "  moolakata-20261001-000001 (backup, 2026-10-01, 0 MB): its keyring cannot be read",
     ]
+
+
+# ---------- `keys unlock` (S15.4.2) ----------
+
+
+def test_keys_unlock_asks_for_the_phrase_by_name_and_refuses_words_that_are_not_one():
+    """The phrase is asked for by name; words that aren't a phrase are refused on the terminal,
+    saying why, before the server is asked anything."""
+    prompts, said = [], []
+    assert cli.unlock(None, ask=lambda p: prompts.append(p) or "two words", say=said.append) == 1
+    assert prompts == [PROMPT]
+    assert said == ["refused: not a valid phrase: a recovery phrase has 12 words, not 2"]
+
+
+def _going(stage, done=0, total=0):
+    return _Answer({"reencrypting": {"stage": stage, "done": done, "total": total}})
+
+
+def test_keys_unlock_shows_each_stage_and_each_hundredth_once_asking_every_two_seconds(
+    keyed_config, master_key, monkeypatch
+):
+    """S15.7.2: the phrase is handed over waiting up to five minutes for the unlock (a
+    re-encryption may start behind it); while one runs, the server is asked again every two
+    seconds, waiting up to 30 for each answer. A new stage is said even when its count is the
+    same as the last stage's; a stage's count is said once it has one, then at each new
+    hundredth done."""
+    words = " ".join(phrase.to_words(master_key))
+    asked = _host(
+        monkeypatch,
+        _going("database"),
+        _going("secrets"),  # a new stage, no count either: said
+        _going("receipts"),  # no receipt files counted yet
+        _going("receipts", 0, 400),  # its count now known: said
+        _going("receipts", 50, 400),  # the same hundredth: nothing said
+        _going("receipts", 100, 400),  # the next hundredth: said
+        _Answer({"locked": False, "fingerprint": "mk-new"}),
+    )
+    said = []
+    assert cli.unlock(keyed_config, ask=lambda _: words, say=said.append) == 0
+    assert said == [
+        "the phrase opened the keyring: re-encrypting under a new data key first",
+        "  database",
+        "  secrets",
+        "  receipts",
+        "  receipts 0 of 400",
+        "  receipts 100 of 400",
+        "unlocked: mk-new",
+    ]
+    again = [("sleep", 2), ("client", keyed_config, 30), ("GET", "/host/unlock")]
+    assert asked == [("client", keyed_config, 300), ("POST", "/host/unlock"), *again * 6]
