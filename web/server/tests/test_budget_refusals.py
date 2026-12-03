@@ -666,10 +666,14 @@ def test_a_budgets_accounts_are_the_owners_to_choose_in_whole_months(server, fro
 def test_an_accounts_records_in_a_budget_never_hold_the_same_month(server, frozen):
     """S7.1.7: an account counted for one month alone ends the month it begins. Another record
     of the same account is refused, at its first month, when it holds any month an earlier one
-    holds, even just the month where one ends and the other begins, whichever of the budget's
-    accounts is listed before it; one between two others, touching neither, is taken."""
-    c, acct, _, b = setup_budget(server)  # Checking, counted since the budget began: listed first
+    holds, even just the month where one ends and the other begins, whatever other accounts'
+    records are read before its own; one between two others, touching neither, is taken."""
+    c, acct, _, b = setup_budget(server)  # Checking, counted since the budget began
     savings = new_account(c, name="Ally", type="savings", mask="2222")["id"]
+    # Another account's record beginning before every one of Ally's: the records are read by
+    # first month, so it comes before them wherever one with no first month is listed.
+    other = new_account(c, name="Marcus", type="savings", mask="3333")["id"]
+    saved(save(c, _ba(b, other, fromMonth="2025-12-01")))
     saved(save(c, _ba(b, savings, fromMonth="2026-06-01", untilMonth="2026-06-01")))
     saved(save(c, _ba(b, savings, fromMonth="2026-01-01", untilMonth="2026-03-01")))
     refused(
@@ -682,6 +686,7 @@ def test_an_accounts_records_in_a_budget_never_hold_the_same_month(server, froze
     listed = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
     assert [(x["accountId"], x["fromMonth"], x["untilMonth"]) for x in listed] == [
         (acct["id"], None, None),
+        (other, "2025-12-01", None),
         (savings, "2026-01-01", "2026-03-01"),
         (savings, "2026-04-01", "2026-05-01"),
         (savings, "2026-06-01", "2026-06-01"),
@@ -702,6 +707,73 @@ def test_a_budgets_accounts_are_checked_only_for_one_who_writes_it(server, froze
         ctx = SimpleNamespace(s=s, caller=SimpleNamespace(id=john_id))
         with pytest.raises(Problem) as e:
             _ba_checked(ctx, body, new_id("BdgAc"))
+    assert (e.value.status, e.value.code, e.value.detail) == (
+        403,
+        "share-read-only",
+        "You can read this budget but not change it.",
+    )
+
+
+def test_a_reader_of_a_budget_is_refused_a_change_to_its_accounts_before_all_else(server, frozen):
+    """S7.1.1, S10.3: John reads Jane's budget. Deleting one of its accounts' records, changing
+    its account, or changing it from a version since gone by is refused him as a reader, never
+    answered by what the change would break."""
+    c, _, _, b = setup_budget(server)
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    share(c, "budget", b["id"], users={john.get("/ui/api/session").json()["user"]["id"]: "read"})
+    savings = new_account(c, name="Ally", type="savings", mask="2222")["id"]
+    (counted,) = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    for r in (
+        remove(john, "BdgAc", counted),
+        save(john, update("BdgAc", counted, accountId=savings)),
+        save(john, update("BdgAc", {**counted, "version": counted["version"] + 1})),
+    ):
+        refused(r, None, "share-read-only", "You can read this budget but not change it.", 403)
+    assert c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"] == [counted]
+
+
+def test_only_its_owner_takes_an_account_out_of_a_budget_and_the_row_says_she_did(server, frozen):
+    """S7.1.1, S7.1.7: John writes Jane's budget and changes its plan, never its accounts:
+    deleting one of their records is refused him. Jane deletes it (a correction: never
+    counted then, R3.10): the budget lists it no more, and its row says she deleted it
+    (docs/schema.md §4)."""
+    from moolakata.store.entities.budgets import BudgetAccount
+
+    c, acct, _, b = setup_budget(server)
+    jane_id = c.get("/ui/api/session").json()["user"]["id"]
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    share(c, "budget", b["id"], users={john.get("/ui/api/session").json()["user"]["id"]: "write"})
+    savings = new_account(c, name="Ally", type="savings", mask="2222")["id"]
+    ally = saved(save(c, _ba(b, savings, fromMonth="2026-10-01")))
+    refused(
+        remove(john, "BdgAc", ally), None, "owner-only", "Only the owner chooses the accounts.", 403
+    )
+    listed = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    assert [x["accountId"] for x in listed] == [acct["id"], savings]
+    assert remove(c, "BdgAc", ally).status_code == 200
+    listed = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    assert [x["accountId"] for x in listed] == [acct["id"]]
+    with server.db.read(unscoped="test") as s:
+        assert s.get(BudgetAccount, ally["id"]).deletedById == jane_id
+
+
+def test_a_budgets_account_is_taken_out_only_by_one_who_writes_it(server, frozen):
+    """S7.1.1: one the budget is shared with to read never takes out its accounts. The delete's
+    own check says so whatever reached it (the save asks first)."""
+    from moolakata.store.entities.budgets import BudgetAccount
+    from moolakata.ui.budgets import _ba_delete
+
+    c, _, _, b = setup_budget(server)
+    make_user(server, "john")
+    john_id = sign_in(server, "john").get("/ui/api/session").json()["user"]["id"]
+    share(c, "budget", b["id"], users={john_id: "read"})
+    (counted,) = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    with server.db.read(user=john_id) as s:
+        ctx = SimpleNamespace(s=s, caller=SimpleNamespace(id=john_id))
+        with pytest.raises(Problem) as e:
+            _ba_delete(ctx, s.get(BudgetAccount, counted["id"]))
     assert (e.value.status, e.value.code, e.value.detail) == (
         403,
         "share-read-only",
