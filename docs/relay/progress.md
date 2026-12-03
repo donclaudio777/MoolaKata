@@ -569,3 +569,27 @@ Doubts:
 - `_113` (`if (h) or True`): money landed in an account holding no reserve is refused at `amount` ("No more than is unassigned of it."), not at `transactionId`: the test pins today's field; the owner may prefer `not-found` there.
 - `_125` is killed twice: interest given in full then kept (another transfer in not kept) and a transfer in kept twice.
 - The tests stub nothing; the API ones run in about a second each. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 28 killed, `_26`, `_41`, `_44` and `_figures_27` survived. The scratch copy is deleted.
+
+## Batch 26
+
+Files: `web/server/tests/test_review.py` (three tests through the API and one check added: a review names each category whose spending outside the plan changed, then and now, one planned since as spending 0.00 outside it now, never one unchanged, and what left or entered the budget by count and total then and now (S7.14); a month reviewed in one budget isn't in another counting the same account, and each of two reviewed months is compared with its own kept figures (S7.14); `test_a_review_compares_each_viewer_with_their_own_figures` now also reads October's review, whose months before show September in each reader's own figures: Jane's card charge for her, nothing for John (S7.14, S7.1.1); the bug test below).
+
+Counts: killed 26, standing 3, queued 5, bug 1, still left 0 (35).
+
+- `moolakata.ui.budgets.x__reviewed__mutmut_8`: standing: filter. `BudgetReview.deleted == false()`: `_reviewed` runs in the caller's session (`review`'s `db.read(user=...)`), and BudgetReview's access view (`Seen.child("budgetId")`) reads its Effective view.
+- `moolakata.ui.budgets.x__reviewed__mutmut_20`: standing: filter. `BudgetReviewViewer.userId == viewer`: BudgetReviewViewer is per-user (`Seen.per_user("userId")`), so the caller's session holds only their own kept figures.
+- `moolakata.ui.budgets.x__reviewed__mutmut_21`: standing: filter. `BudgetReviewViewer.deleted == false()`: the per-user view reads its Effective view.
+- `moolakata.ui.budgets.x__changes__mutmut_38`: remove: `then.get("unplanned", {})`' default: every kept figure holds `unplanned` (`_figures` writes it; only figures kept before it was kept could lack it, and no install has any), so `then["unplanned"]` would do.
+- `moolakata.ui.budgets.x__changes__mutmut_40`: remove: the same default, left out.
+- `moolakata.ui.budgets.x__changes__mutmut_94`: remove: `then.get("moved") or [0, "0.00"]`: every kept figure holds `moved`, a two-item list, never falsy, so the fallback is never reached.
+- `moolakata.ui.budgets.x__changes__mutmut_95`: remove: the same fallback's total.
+- `moolakata.ui.budgets.x__reviewed__mutmut_53`: equivalent: `if r.reviewedById` guards `s.get(User, None)`, which answers None too (SQLAlchemy warns of a fully NULL key); and `mark_reviewed` always sets `reviewedById` (`shape:` the column could be NOT NULL).
+- `moolakata.ui.budgets.x__reviewed__mutmut_67`: bug: a review hides who reviewed it once they are inactive. `s.get(User, r.reviewedById)` runs in the caller's session, whose User access view holds only active users (non-admins), so `byName` is None, where R3.14 says a record keeps showing the name of an inactive user it refers to. Test: `test_a_review_names_its_reviewer_once_they_are_inactive` (xfail strict). `who` is None only there (or with no reviewer, never), so the mutant's `if True` can't be killed by a test of today's answer.
+
+Proof: `donclaudio777/MoolaKata:47036025346` (head 27273741), killed 26, survived 9 (the nine above).
+
+Doubts:
+- The bug is wider than reviews: `_moves_out` reads names with `select(User)` in the caller's session too, so a move made by a user since made inactive shows no `byName` to a non-admin. The issue may cover both (and any other `byName` read the same way).
+- `_changes_110` to `_120` (Saved and To Budget) were already killed by batch 25's `test_a_changed_review_names_what_was_saved_and_to_budget`; no new test for them.
+- The unplanned and moved test compares the change lines sorted: `_changes` lists rows and categories outside the plan by category id, which no one sees.
+- The tests stub nothing; the API ones run in about a second each. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 26 killed, the nine above survived, matching the proof. The scratch copy is deleted.
