@@ -651,3 +651,34 @@ Doubts:
 - `_ba_rows_3` (order) is killed by pinning the listing's order by first month, which leans on SQLite listing a `fromMonth` of NULL (counted since the budget began) first; the order among records with a month is the rule the test states. The overlap test also relies on that NULL-first order to put Checking's record before the savings' (for `_102`, `continue` to `break`).
 - `_move_delete_12`, `_18` (the entry's owner left out) are killed only by Jane reading the entry after she has deleted the budget: while the budget stands she reads it through the budget either way.
 - The tests stub nothing. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 33 killed and the three above survived, matching the proof. The scratch copy is deleted.
+
+Batch 28 follow-up (done in batch 29):
+
+- `_ba_rows_3` (order): `_ba_rows` sorts by `fromMonth` in its query (`.order_by(BudgetAccount.fromMonth)`), and the database is SQLite only (`store/db.py`, SQLCipher), which sorts NULL before any value in ascending order, as documented. So the sort promises the listing with no first month first, and the kill stands. Two records never tie on a month (overlap is refused); only records counted since the budget began could tie, and the tests have one each.
+- `_ba_checked_102` (`continue` to `break`): `test_an_accounts_records_in_a_budget_never_hold_the_same_month` now also counts another account (Marcus) from December 2025, before every record of Ally's. The sort reads it before them wherever a record with no first month goes, so the overlap is caught in either case. Tried on a scratch copy with `fromMonth.nulls_last()` and `_102` together: the refused save was taken (the test fails at the refusal), so the kill no longer depends on where NULL sorts. Only the listing at the test's end depends on that order, which the sort promises (above). `PRAGMA reverse_unordered_selects` changes nothing here: it reorders only selects with no ORDER BY. Proved killed again in `donclaudio777/MoolaKata:47059216973`, with `_ba_rows_3`. Batch 28's counts stand.
+
+## Batch 29
+
+Files: `web/server/tests/test_budget_refusals.py`, three tests and the batch 28 follow-up above:
+- John reads Jane's budget. Deleting one of its accounts' records, changing its account, and changing it from a stale version are each refused 403 `share-read-only` before anything else (S7.1.1, S10.3).
+- John writes Jane's budget. Deleting a record of its accounts is refused 403 `owner-only` "Only the owner chooses the accounts.". Jane deletes it: the budget lists it no more, and the row's `deletedById` is hers (S7.1.1, S7.1.7, R3.10, docs/schema.md §4).
+- `_ba_delete`, called directly in a reader's session, is refused `share-read-only` (S7.1.1).
+
+Counts: killed 27, standing 0, queued 5, bug 0, still left 0 (32).
+
+- `moolakata.ui.budgets.x__ba_changed__mutmut_1`: equivalent: `b.updatedAt = None`, the same as batch 21's `_planned_1` and batch 23's `_move_169`. The write hook (`mapping._touch`) stamps `updatedAt` with now whatever was set, so the budget's version moves alike. The two differ only under a stopped clock, in the very instant of the budget's last write.
+- `moolakata.ui.budgets.x__ba_changed__mutmut_7`: equivalent: `owner=None` on the `budget.updated` (accounts) entry. Its actor is always the owner, since only the owner chooses the accounts (`held.configurable` in `_ba_checked` and `_ba_delete`). Activity's view lets a user read an entry as its actor or its owner alike, as with batch 27's `_budget_delete_22`.
+- `moolakata.ui.budgets.x__ba_changed__mutmut_14`: equivalent: the same, with the owner left out (its default is None).
+- `moolakata.ui.budgets.x__ba_create__mutmut_4`: equivalent: `_ba_checked(ctx, body, None)` on a create. The new record is added only after the check, so no stored row has its id and `other.id == record_id` is never true. (Or `remove:` the parameter from the create's call.)
+- `moolakata.ui.budgets.x__ba_create__mutmut_12`: remove: `createdAt=clock.now()` restates the record's own default (`Kept.createdAt`), as in batch 16's `_add_accounts_9`.
+
+Also queued, for survivors counted killed (coordinator's note 3):
+
+- `moolakata.ui.budgets.x__ba_delete__mutmut_5`, `_9`: remove: `_ba_delete`'s `"write"` repeats `_ba_editable`'s write check, which the save asks before any delete, and `held.configurable` refuses a reader anyway (as `owner-only`). The call stays for `b` and `held`; only the mode could go. Killed by `test_a_budgets_account_is_taken_out_only_by_one_who_writes_it` (a direct call); with the mode gone, that test goes too.
+
+Proof: `donclaudio777/MoolaKata:47059216973` (head 19acf054), batch 29: killed 27, survived 5 (the five queued above). The run also named batch 28's `_ba_rows_3` and `_ba_checked_102`: both killed.
+
+Doubts:
+- `_ba_changed_4`, `_5`, `_6`, `_8`, `_12`, `_13`, `_15` to `_23` (the entry's kind, actor, subject and fields) were already killed by an earlier batch's `test_a_new_budget_is_in_activity_as_made_by_its_maker`: a budget's accounts are saved as `BdgAc` records with it. No new test was written for them.
+- `_ba_editable_23`, `_27` are told apart only where something answers first in an update: a changed account (`account-fixed`) or a stale version (412). A reader's delete is refused alike either way, by `_ba_delete`'s own write check.
+- The tests stub nothing. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 27 killed, and the five above survived, matching the proof. The scratch copy is deleted.
