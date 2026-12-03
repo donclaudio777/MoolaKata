@@ -682,3 +682,35 @@ Doubts:
 - `_ba_changed_4`, `_5`, `_6`, `_8`, `_12`, `_13`, `_15` to `_23` (the entry's kind, actor, subject and fields) were already killed by an earlier batch's `test_a_new_budget_is_in_activity_as_made_by_its_maker`: a budget's accounts are saved as `BdgAc` records with it. No new test was written for them.
 - `_ba_editable_23`, `_27` are told apart only where something answers first in an update: a changed account (`account-fixed`) or a stale version (412). A reader's delete is refused alike either way, by `_ba_delete`'s own write check.
 - The tests stub nothing. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 27 killed, and the five above survived, matching the proof. The scratch copy is deleted.
+
+## Batch 30
+
+Files: `web/server/tests/test_watchlist_quotes.py` (six tests and two rows added to `test_a_share_is_quoted_while_the_market_is_open_and_once_after`):
+- CBOE quotes an ETF as it does a share, at a price of a cent; Coinbase quotes a coin worth $0.15 (S4.4).
+- With the server's own time zone Chicago, a CBOE and a Coinbase quote's time is in UTC, CBOE's unzoned time read as Eastern (S14.3, S4.4).
+- With the server's time zone Tokyo (whose day turns at 10:00 AM Eastern in November): market time, a delayed quote's opening, a quote traded today or on an earlier day, a shut day's staleness and a share's last quote after the close are read in Eastern time all the same (S4.4, S4.7). A fixture `local_zone` sets `TZ` and `time.tzset()`, and puts both back.
+- No share is quoted on a Saturday or a Sunday after 4:00 PM (S4.4).
+- `quoting` keeps only a source with a delay and no key: one of daily closes alone and one with a delay that needs a key are left out, whatever they serve (S4.4, S4.2.3). The two test sources are registered in the test and taken out of `SOURCES` after it.
+- `watched` holds a live user's watch of a live instrument: a deleted user's Watchlist and a deleted instrument are quoted for nobody, and an instrument two users watch names both (S4.4).
+
+Counts: killed 17, standing 0, queued 20, bug 0, still left 0 (37).
+
+- `moolakata.prices.cboe.xǁCboeǁchain__mutmut_20`: equivalent: `"XXXX"` in place of `""` when the chain names no time fails `date.fromisoformat` alike (SourceError "answered without a date").
+- `moolakata.prices.cboe.xǁCboeǁhistory__mutmut_59`: equivalent: `"XXXX"` in place of `""` for a quote with no trade time never equals today's date, as `""` doesn't.
+- `moolakata.prices.cboe.xǁCboeǁintraday__mutmut_30`: equivalent: `"XXXX"` in place of `""` fails `datetime.fromisoformat` alike: no quote.
+- `moolakata.prices.quotes.x_market_time__mutmut_4`: equivalent: with `end == start` the loop adds nothing (`hi > lo` never holds), so the early return answers alike. (Or `remove:` the `==` part of the guard.)
+- `moolakata.prices.quotes.x_market_time__mutmut_8`: equivalent: `last` read in the server's time zone in place of Eastern. A later day adds nothing (its open is after `end`); an earlier one would drop `end`'s day only if a real time zone were far enough behind Eastern for its market hours to fall on the day before, and none is (UTC-12 is 7 or 8 hours behind, and before 9:30 AM that day adds nothing either).
+- `moolakata.prices.quotes.x_market_time__mutmut_34`: equivalent: `hi >= lo` adds a zero span.
+- `moolakata.prices.quotes.x_shows_closed__mutmut_12`, `_16`, `_17`; `x_closed_on__mutmut_2`, `_6`, `_7`, `_14`, `_18`, `_19`; `x_shut_days__mutmut_13`, `_17`, `_18` (12 lines): equivalent: `day_of` reads its class only as `"crypto"` or not, so `None`, `"XXequityXX"` or `"EQUITY"` in place of `"equity"` give the Eastern day alike.
+- `moolakata.prices.quotes.x_shut_days__mutmut_6`, `_8`: equivalent: `.join(Instrument)` (with or without `None`) infers its ON clause from Quote's one foreign key, `instrumentId` to `Instrument.id`: the same join.
+
+Also queued, for survivors counted killed (coordinator's note 3):
+
+- `moolakata.prices.cboe.xǁCboeǁintraday__mutmut_39`, `moolakata.prices.coinbase.xǁCoinbaseǁintraday__mutmut_25`: remove: no caller reads a quote's time zone, only its moment: the store writes every timestamp in UTC (`UtcTimestamp`), and `day_of`, `is_stale` and `shows_closed` compare or convert moments. `.astimezone(dt.UTC)` could go (or stay as the sources' word that a quote is timed in UTC). Killed by `test_a_sources_quote_is_timed_in_utc_whatever_the_servers_time_zone` (a direct call under Chicago time); with the conversion gone, that test's offset check goes too.
+
+Proof: `donclaudio777/MoolaKata:47068812229` (head 7dff7d12), killed 17, survived 20 (the twenty queued above).
+
+Doubts:
+- The time zone kills (`market_time_6`, `opened_2`, `shows_closed_2`, `is_stale_16`, `due_10`) need a server time zone east of Eastern; CI and this machine run in UTC, where each of them only moves a time after 7:00 PM Eastern to the next day, past every session, so they survived. The test sets `TZ` per process (`time.tzset()`), as `test_price_sources.py`'s `chicago` fixture does; under pytest-xdist each worker is its own process.
+- `quoting_5` (`and` to `or`) can't differ with today's sources (every keyless fetching source has a delay, every keyed one has none), so the test registers two sources of its own; the rule is the docstring's (and S4.4's "sources that quote with no key").
+- The tests stub nothing but the sources' HTTP client, as the file's other tests do. Each change was tried before the proof against a scratch copy of the package (coordinator's note 1): 17 killed and the 20 above survived. The scratch copy is deleted.
