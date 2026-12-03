@@ -105,6 +105,17 @@ def test_to_budget_card_lines_and_owed_not_backed(server, frozen):
     assert {m["toLabel"] for m in v["moves"]} == {"Food", "Visa's payment"}
 
 
+def test_a_moves_save_answers_it_as_its_month_lists_it_naming_the_card_to_its_maker(server, frozen):
+    """S7.11, S7.13.2: a move into a card's payment line is answered by its save as the month
+    lists it, the line named by the card its maker reads."""
+    c, _, _, b = _envelope_budget(server)
+    r = make(c, "BdgMv", budgetId=b["id"], month="2026-10-01", cardId=b["card"], amount="60.00")
+    assert r.status_code == 200, r.text
+    answered = r.json()
+    assert answered["toLabel"] == "Visa's payment"
+    assert month(c, b, "2026-10")["moves"] == [answered]
+
+
 def test_an_overspent_envelope_carried_or_taken_from_next_month(server, frozen):
     make_user(server, "jane")
     c = sign_in(server, "jane")

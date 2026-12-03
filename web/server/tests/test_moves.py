@@ -254,6 +254,41 @@ def test_a_move_is_its_makers_with_no_note_unless_given_and_in_activity_to_the_o
     assert [x[2] for x in moved(c)] == [b["id"]]
 
 
+def test_a_move_undone_is_its_undoers_and_in_activity_to_the_owner_too(server, frozen):
+    """S7.11, S10.8: Jane moves money and John, writing her budget, deletes the move: the month
+    lists it no more, its row says he deleted it (docs/schema.md §4), and it is an entry naming
+    him and the budget, seen by Jane too, even once she has deleted the budget."""
+    from moolakata.store.entities.budgets import BudgetMove
+
+    c, _, cat, b = setup_budget(server)
+    make_user(server, "john")
+    john = sign_in(server, "john")
+    me = john.get("/ui/api/profile").json()
+    assert share(c, "budget", b["id"], users={me["id"]: "write"}).status_code == 200
+    moves_on(c, b)
+    made = move(
+        c, b, month="2026-10-01", fromCategoryId=cat["Entertainment"],
+        toCategoryId=cat["Food"], amount="40.00",
+    ).json()  # fmt: skip
+    r = remove(john, "BdgMv", made)
+    assert r.status_code == 200, r.text
+    assert month(c, b, "2026-10")["moves"] == []
+    with server.db.read(unscoped="test") as s:
+        assert s.get(BudgetMove, made["id"]).deletedById == me["id"]
+
+    def undone(client):
+        return [
+            (x["actorId"], x["subjectKind"], x["subjectId"], x["text"])
+            for x in client.get("/ui/api/activity").json()["items"]
+            if x["kind"] == "budget.move-deleted"
+        ]
+
+    text = f"{me['displayName']} deleted a move in the budget Household"
+    assert undone(john) == undone(c) == [(me["id"], "budget", b["id"], text)]
+    assert drop(c, "Bdgt", f"/ui/api/budgets/{b['id']}").status_code == 200
+    assert [x[2] for x in undone(c)] == [b["id"]]
+
+
 @pytest.mark.xfail(
     strict=True, reason="mutation bug: a move hides who made it once they are inactive"
 )

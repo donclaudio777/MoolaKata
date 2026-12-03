@@ -369,7 +369,7 @@ def test_only_its_owner_deletes_a_budget_which_she_then_no_longer_follows_and_ac
 def test_an_owner_deletes_a_budget_another_follows_who_then_follows_none(server, frozen):
     """S7.1.1, S7.12: Bob reads Jane's budget and follows it. Its owner deletes it all the
     same, and Bob then follows none: the delete clears his choice, which is his own record,
-    whoever deletes the budget."""
+    whoever deletes the budget (See GH #742)."""
     c, _, _, b = setup_budget(server)
     make_user(server, "bob")
     bob = sign_in(server, "bob")
@@ -885,6 +885,32 @@ def test_a_budget_counts_its_accounts_in_the_order_they_began_less_any_loan(serv
         budget = s.get(Budget, b["id"])
         assert members(s, budget).ever() == [w.checking, w.card, w.savings]
         assert members(s, budget, w.jane).ever() == [w.checking, w.card, w.savings]
+
+
+def test_a_budgets_accounts_are_listed_whole_in_the_order_they_began(server, frozen):
+    """S7.1.7: the budget's accounts over months are each a record listed whole, its months and
+    its roles (a card's paying account, where money for a reserve held in it moves from), in
+    the order they began counting, whatever order they were added in."""
+    c, acct, _, b = setup_budget(server)
+    savings = new_account(c, name="Ally", type="savings", mask="2222")
+    card = new_account(c, name="Visa", type="credit-card", mask="1111")
+    both = [acct["id"], card["id"]]
+    r = budget_accounts(c, b, both, "2026-09", {card["id"]: {"paidFromId": acct["id"]}})
+    assert r.status_code == 200, r.text
+    r = budget_accounts(
+        c, b, [*both, savings["id"]], "2026-03", {savings["id"]: {"movedFromId": acct["id"]}}
+    )
+    assert r.status_code == 200, r.text
+    listed = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    keys = ("budgetId", "accountId", "fromMonth", "untilMonth", "paidFromId", "movedFromId")
+    assert [{k: v for k, v in x.items() if k not in ("id", "version")} for x in listed] == [
+        dict(zip(keys, row, strict=True))
+        for row in (
+            (b["id"], acct["id"], None, None, None, None),
+            (b["id"], savings["id"], "2026-03-01", None, None, acct["id"]),
+            (b["id"], card["id"], "2026-09-01", None, acct["id"], None),
+        )
+    ]
 
 
 def test_a_budget_passes_on_only_the_accounts_shared_with_its_receiver_too(server, frozen):

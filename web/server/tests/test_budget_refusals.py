@@ -661,3 +661,49 @@ def test_a_budgets_accounts_are_the_owners_to_choose_in_whole_months(server, fro
     assert [
         x["accountId"] for x in c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
     ] == [acct["id"]]
+
+
+def test_an_accounts_records_in_a_budget_never_hold_the_same_month(server, frozen):
+    """S7.1.7: an account counted for one month alone ends the month it begins. Another record
+    of the same account is refused, at its first month, when it holds any month an earlier one
+    holds, even just the month where one ends and the other begins, whichever of the budget's
+    accounts is listed before it; one between two others, touching neither, is taken."""
+    c, acct, _, b = setup_budget(server)  # Checking, counted since the budget began: listed first
+    savings = new_account(c, name="Ally", type="savings", mask="2222")["id"]
+    saved(save(c, _ba(b, savings, fromMonth="2026-06-01", untilMonth="2026-06-01")))
+    saved(save(c, _ba(b, savings, fromMonth="2026-01-01", untilMonth="2026-03-01")))
+    refused(
+        save(c, _ba(b, savings, fromMonth="2026-03-01", untilMonth="2026-05-01")),
+        "fromMonth",
+        "months-overlap",
+        "The budget counts this account then already.",
+    )
+    saved(save(c, _ba(b, savings, fromMonth="2026-04-01", untilMonth="2026-05-01")))
+    listed = c.get(f"/ui/api/budgets/{b['id']}/accounts").json()["items"]
+    assert [(x["accountId"], x["fromMonth"], x["untilMonth"]) for x in listed] == [
+        (acct["id"], None, None),
+        (savings, "2026-01-01", "2026-03-01"),
+        (savings, "2026-04-01", "2026-05-01"),
+        (savings, "2026-06-01", "2026-06-01"),
+    ]
+
+
+def test_a_budgets_accounts_are_checked_only_for_one_who_writes_it(server, frozen):
+    """S7.1.1: one the budget is shared with to read never chooses its accounts. The record's
+    own check says so whatever reached it (the save asks first)."""
+    from moolakata.ui.budgets import BudgetAccountRecord, _ba_checked
+
+    c, acct, _, b = setup_budget(server)
+    make_user(server, "john")
+    john_id = sign_in(server, "john").get("/ui/api/session").json()["user"]["id"]
+    share(c, "budget", b["id"], users={john_id: "read"})
+    body = BudgetAccountRecord(budgetId=b["id"], accountId=acct["id"], fromMonth="2026-10-01")
+    with server.db.read(user=john_id) as s:
+        ctx = SimpleNamespace(s=s, caller=SimpleNamespace(id=john_id))
+        with pytest.raises(Problem) as e:
+            _ba_checked(ctx, body, new_id("BdgAc"))
+    assert (e.value.status, e.value.code, e.value.detail) == (
+        403,
+        "share-read-only",
+        "You can read this budget but not change it.",
+    )
