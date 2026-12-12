@@ -582,10 +582,6 @@ def test_a_code_is_out_only_while_its_pairing_waits_undeleted(server, admin, pai
         assert manage.code_out(s) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mutation bug: a lone pairing whose code has expired is still shown as a code out",
-)
 def test_from_its_codes_expiry_a_lone_pairing_shows_no_connector(server, admin):
     """S18.4.1, S16.18: a code is valid 24 hours, and every expiry counts from its instant on.
     From the instant the code of a pairing with no connector paired beside it expires, no

@@ -42,8 +42,9 @@ URL) and this server's key fingerprint; the connector then introduces itself, an
 both sides show its fingerprint for you to compare. One connector is paired at a time: pairing
 another replaces it, as Unpair does. While a replacement code is out, the card still shows the
 connector paired now, with **code out** and when the code expires beside it, until the code is
-used, expires or is withdrawn by Unpair or another Pair. Needs your password again when it was
-given over 10 minutes ago.
+used, expires or is withdrawn by Unpair or another Pair. A first code, with no connector paired,
+shows until it expires; from then no connector shows, and Pair makes a new code. Needs your
+password again when it was given over 10 minutes ago.
 
 ## Confirm {#confirm}
 
