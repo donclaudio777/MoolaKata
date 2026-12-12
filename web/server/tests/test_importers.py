@@ -1486,6 +1486,24 @@ def test_a_files_splits_are_each_checked_and_its_first_refused_one_named():
     assert str(refused.value) == ("XYZ's split gives 0:1. Record it on Positions, or fix the file.")
 
 
+def test_a_split_naming_no_security_refuses_the_file_in_its_own_words():
+    """S1.3.2, R3.11: a split whose security's id is blank, its ratio good, names nothing its
+    shares could be recorded on."""
+    with pytest.raises(ReadError) as refused:
+        _split(b"<NUMERATOR>2<DENOMINATOR>1", b"")
+    assert str(refused.value) == (
+        "A split in the file names no security. Record it on Positions, or fix the file."
+    )
+
+
+def test_a_security_with_no_id_refuses_the_file_in_its_own_words():
+    """S1.3.2, R3.11: a security the file lists with a blank id is none rows could name."""
+    seclist = b"<STOCKINFO>" + _secinfo(b"", b"CUSIP", b"Example Co", b"XYZ") + b"</STOCKINFO>\n"
+    with pytest.raises(ReadError) as refused:
+        _splits_read([], seclist)
+    assert str(refused.value) == "A security in the file has no id. Fix the file."
+
+
 def test_an_ofx_splits_ratio_that_isnt_a_number_is_refused_as_ofxtools_refuses_it():
     with pytest.raises(ReadError) as refused:
         _split(b"<NUMERATOR>two<DENOMINATOR>1")
